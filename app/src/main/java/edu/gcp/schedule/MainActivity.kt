@@ -68,6 +68,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             JuwRoot {
+                edu.gcp.schedule.ui.update.AppUpdateHost(checkOnStart = true)
                 JuwApp(pendingRoute = pendingRoute)
             }
         }

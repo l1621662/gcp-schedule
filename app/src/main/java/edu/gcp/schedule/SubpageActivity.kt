@@ -22,6 +22,9 @@ import edu.gcp.schedule.ui.tweak.CourseTweakScreen
 
 /** 二级页种类；通过 extra 传给 [SubpageActivity]，值必须与 enum 名一致。 */
 enum class SubpageScreen {
+    ABOUT_UPDATE,
+    EXAMS,
+    INBOX,
     /** 我的 → 课表管理 */
     TIMETABLE_MANAGE,
     /** 我的 → 课表设置（学期 · 作息） */
@@ -80,6 +83,9 @@ class SubpageActivity : ComponentActivity() {
     @Composable
     private fun SubpageContent(screen: SubpageScreen, onBack: () -> Unit, focusItemId: String? = null) {
         when (screen) {
+            SubpageScreen.ABOUT_UPDATE -> edu.gcp.schedule.ui.update.AboutUpdateScreen(onBack)
+            SubpageScreen.EXAMS -> edu.gcp.schedule.ui.campusinfo.CampusInfoScreen(inbox = false, onBack = onBack)
+            SubpageScreen.INBOX -> edu.gcp.schedule.ui.campusinfo.CampusInfoScreen(inbox = true, onBack = onBack)
             SubpageScreen.TIMETABLE_MANAGE -> TimetableManageScreen(onBack = onBack)
             SubpageScreen.TIMETABLE_SETTINGS -> TimetableSettingsScreen(onBack = onBack)
             SubpageScreen.DATA_SETTINGS -> DataSettingsScreen(onBack = onBack)

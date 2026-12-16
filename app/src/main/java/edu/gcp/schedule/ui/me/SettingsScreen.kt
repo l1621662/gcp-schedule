@@ -1,9 +1,5 @@
 package edu.gcp.schedule.ui.me
 
-import android.content.ActivityNotFoundException
-import android.content.Context
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
@@ -14,13 +10,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -31,16 +24,12 @@ import edu.gcp.schedule.BuildConfig
 import edu.gcp.schedule.Graph
 import edu.gcp.schedule.R
 import edu.gcp.schedule.domain.ThemeMode
-import edu.gcp.schedule.ui.common.AppNoticeVisuals
-import edu.gcp.schedule.ui.common.AppSnackbarHost
 import edu.gcp.schedule.ui.common.LoadingHint
-import edu.gcp.schedule.ui.common.NoticeTone
 import edu.gcp.schedule.ui.common.SettingChoiceRow
 import edu.gcp.schedule.ui.common.SettingItem
 import edu.gcp.schedule.ui.common.SettingSwitchRow
 import edu.gcp.schedule.ui.common.SettingsSection
 import edu.gcp.schedule.ui.common.rememberAppHaptics
-import kotlinx.coroutines.launch
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.CalendarSetting01
 import me.rerere.hugeicons.stroke.BellRing
@@ -50,7 +39,6 @@ import me.rerere.hugeicons.stroke.Clock01
 import me.rerere.hugeicons.stroke.Database
 import me.rerere.hugeicons.stroke.Flash
 import me.rerere.hugeicons.stroke.GraduationScroll
-import me.rerere.hugeicons.stroke.Github
 import me.rerere.hugeicons.stroke.GridView
 import me.rerere.hugeicons.stroke.Import
 import me.rerere.hugeicons.stroke.InformationCircle
@@ -59,27 +47,12 @@ import me.rerere.hugeicons.stroke.Palette
 import me.rerere.hugeicons.stroke.Radar01
 import me.rerere.hugeicons.stroke.Vibrate
 
-/** 公开仓库地址（MIT）；「开源仓库」点击后经系统浏览器打开。 */
-private const val REPO_URL = "https://github.com/l1621662/gcp-schedule"
-
-/**
- * 用系统意图打开链接。返回 null = 已拉起；非 null = 用户可读错误，由调用方展示
- * （不在这里弹提示：函数没有 Compose 作用域，而提示要走页面统一的 [AppSnackbarHost]，
- * 观感与全 App 其余提示一致，也免得在纯函数里塞 Activity 依赖）。
- */
-private fun openUrl(context: Context, url: String): String? = try {
-    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-    null
-} catch (_: ActivityNotFoundException) {
-    "没有可打开链接的应用"
-}
-
 /**
  * 「我的」= 设置枢纽（DESIGN §3.3）。
  *
  * 五个分区（2026-09-20 重排）：通用（全局观感）→ 课表（随当前课表，
  * 组内按「配置 → 使用 → 数据」流排）→ 小组件与日历（全局）→ 扩展服务（第三方 ·
- * 非学校官方 + 今日页快捷入口）→ 关于。每卡至少 2 条，不再有单条目卡。
+ * 非学校官方 + 今日页快捷入口）→ 关于（统一「关于与更新」入口）。
  * 排版约定（DESIGN §3.3）：分区卡不写副标题（「课表」卡保留当前课表名锚点、
  * 「扩展服务」卡保留第三方免责副标题）；入口行只说「这是什么」，子页内部功能
  * 不罗列；二/三选一用整行分段按钮，不放标题行尾部（三段选项在窄屏必然溢出）。
@@ -109,15 +82,6 @@ fun SettingsScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val haptics = rememberAppHaptics()
     val context = LocalContext.current
-    val snackbar = remember { SnackbarHostState() }
-    val scope = rememberCoroutineScope()
-
-    // 设置页唯一的提示出口（目前只有「开源仓库」打不开一种）；走全 App 统一卡片
-    val showNotice: (String) -> Unit = { message ->
-        scope.launch {
-            snackbar.showSnackbar(AppNoticeVisuals(message, tone = NoticeTone.Warning))
-        }
-    }
 
     Scaffold(
         // 根因：外层 JuwApp Scaffold 无 topBar，contentWindowInsets（systemBars）已垫了一个
@@ -132,7 +96,6 @@ fun SettingsScreen(
                 title = { Text(stringResource(R.string.tab_me)) },
             )
         },
-        snackbarHost = { AppSnackbarHost(snackbar) },
     ) { padding ->
         if (state.loading) {
             LoadingHint("正在读取设置", modifier = Modifier.fillMaxSize())
@@ -225,6 +188,12 @@ fun SettingsScreen(
                     onClick = onOpenScores,
                 )
                 SettingItem(
+                    title = "考试信息",
+                    subtitle = "考试时间 · 地点 · 提醒",
+                    icon = HugeIcons.CalendarSync,
+                    onClick = { edu.gcp.schedule.SubpageActivity.start(context, edu.gcp.schedule.SubpageScreen.EXAMS) },
+                )
+                SettingItem(
                     title = "课表数据",
                     subtitle = "JSON 导出 / 导入 · 清空课程",
                     icon = HugeIcons.Database,
@@ -261,24 +230,11 @@ fun SettingsScreen(
             // ---- 关于 ----
             SettingsSection(title = "关于") {
                 SettingItem(
-                    title = "关于 城职课表",
+                    title = "关于与更新",
                     subtitle = "学生自用 · 非学校官方应用 · 数据以教务系统为准",
                     icon = HugeIcons.InformationCircle,
                     value = "v${BuildConfig.VERSION_NAME}",
-                    showArrow = false,
-                )
-                SettingItem(
-                    title = "开源仓库",
-                    subtitle = "github.com/l1621662/gcp-schedule",
-                    icon = HugeIcons.Github,
-                    onClick = { openUrl(context, REPO_URL)?.let(showNotice) },
-                )
-                // 拿别人的开源项目改的，来源与许可在设置页里也留一份（与 README / LICENSE 同步）
-                SettingItem(
-                    title = "项目来源",
-                    subtitle = "基于 Inonvation/JUWP-Schedule（MIT）修改",
-                    icon = HugeIcons.Github,
-                    showArrow = false,
+                    onClick = { edu.gcp.schedule.SubpageActivity.start(context, edu.gcp.schedule.SubpageScreen.ABOUT_UPDATE) },
                 )
             }
         }

@@ -85,6 +85,7 @@ import kotlin.coroutines.resume
 
 /** 教务导入窗口的模式（DESIGN §4.14 / §4.15）。 */
 enum class JwImportMode {
+    Exams,
     /** 课表导入：理论 / 实验 / 考试安排，结果写进课表 Course。 */
     Schedule,
     /** 成绩导入：抓全部学期成绩，按学期替换入库（DESIGN §4.15）。 */
@@ -101,6 +102,9 @@ fun JwImportScreen(
     val context = LocalContext.current
     val repo = remember { Graph.repository(context) }
     val scoreRepo = remember { Graph.scoreRepository(context) }
+    val campusStore = remember { edu.gcp.schedule.data.prefs.CampusInfoStore(context) }
+    var pendingCampusExams by remember { mutableStateOf<edu.gcp.schedule.data.jw.ZhengfangExamParser.Import?>(null) }
+    var pendingOtherLessons by remember { mutableStateOf<List<edu.gcp.schedule.data.prefs.OtherLesson>?>(null) }
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
 
@@ -225,13 +229,20 @@ fun JwImportScreen(
                     scope.launch { snackbar.showSnackbar(result.message) }
                 }
                 is ImportParseResult.Success -> {
+                    target.evaluateJavascript(edu.gcp.schedule.data.jw.CampusPageExtract.OTHER_JS) { other ->
+                        pendingOtherLessons = runCatching {
+                            edu.gcp.schedule.data.jw.OtherLessonParser.parseExtractJson(unwrapJsString(other))
+                        }.getOrNull()
+                        val count = pendingOtherLessons?.size ?: 0
+                        statusNote = "解析到 ${result.courses.size} 条课次，其他课程 $count 门，确认后写入"
+                        showMergeDialog = result
+                    }
                     val labCount = result.courses.count { it.kind == CourseKind.Lab }
                     statusNote = if (labCount > 0) {
                         "解析到 ${result.courses.size} 条，其中实验课 $labCount 条"
                     } else {
                         "解析到 ${result.courses.size} 条课次，确认后写入"
                     }
-                    showMergeDialog = result
                 }
             }
         }
@@ -417,7 +428,11 @@ fun JwImportScreen(
                 title = {
                     Column {
                         Text(
-                            if (mode == JwImportMode.Scores) "成绩导入 · 正方教务" else "课表导入 · 正方教务",
+                            when (mode) {
+                                JwImportMode.Exams -> "考试信息 · 正方教务"
+                                JwImportMode.Scores -> "成绩导入 · 正方教务"
+                                else -> "课表导入 · 正方教务"
+                            },
                             style = MaterialTheme.typography.titleMedium,
                         )
                         Text(
@@ -593,6 +608,11 @@ fun JwImportScreen(
                                         // xsMainV / xskb_list 这些 URL 上（HTTP 200、URL 不变），只看 URL
                                         // 会把它当成已打开的页面。探针是异步的，判定放在它的回调里。
                                         checkSessionLost(view, u) {
+                                            if (JwUrls.isJwHost(u) && !u.contains("login_")) {
+                                                val cookie = android.webkit.CookieManager.getInstance().getCookie(JwUrls.SCHEDULE_LIST)
+                                                if (!cookie.isNullOrBlank()) Graph.jwCredentialStore(context).saveSession(cookie)
+                                                android.webkit.CookieManager.getInstance().flush()
+                                            }
                                             // 注意：两张课表的 URL 都含 "xskb"（理论 xskb_list、实验 toXskb），
                                             // 不能用子串判断，必须按页面类型区分，否则会互相误判
                                             val page = JwUrls.schedulePageKind(u)
@@ -737,6 +757,8 @@ fun JwImportScreen(
                         (0 until shell.childCount).mapNotNull { shell.getChildAt(it) as? WebView }
                             .forEach { wv ->
                                 wv.stopLoading()
+                                // 退出导入后释放网页资源缓存；Cookie 和网站登录存储保持不变。
+                                wv.clearCache(true)
                                 wv.destroy()
                             }
                     },
@@ -788,6 +810,11 @@ fun JwImportScreen(
                 ) {
                     // 两个入口分开：两张课表结构不同，走哪个入口就用哪个解析器，
                     // 不让用户在「导入」时再猜自己开的是哪一页
+                    if (mode == JwImportMode.Exams) {
+                        OutlinedButton(onClick = { webView?.loadUrl(JwUrls.EXAM_QUERY) }, modifier = Modifier.fillMaxWidth()) {
+                            Text("打开考试信息查询")
+                        }
+                    }
                     if (mode == JwImportMode.Schedule) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -840,9 +867,24 @@ fun JwImportScreen(
                     Button(
                         onClick = {
                             when {
+                                mode == JwImportMode.Exams -> scope.launch {
+                                    busy = true
+                                    try {
+                                        check(JwUrls.isExamQueryUrl(currentUrl)) { "请先打开考试信息查询页并选择学期" }
+                                        val body = fetchJsonInWebView(webView,
+                                            edu.gcp.schedule.data.jw.CampusPageExtract.EXAMS_JS,
+                                            edu.gcp.schedule.data.jw.CampusPageExtract.READ_EXAMS_JS)
+                                            ?: error("考试查询超时，请重试")
+                                        pendingCampusExams = edu.gcp.schedule.data.jw.ZhengfangExamParser.parseImport(body)
+                                    } catch (e: kotlinx.coroutines.CancellationException) { throw e
+                                    } catch (e: Exception) {
+                                        snackbar.showSnackbar(e.message ?: "考试导入失败")
+                                    } finally { busy = false }
+                                }
                                 mode == JwImportMode.Scores -> scope.launch { runScoreImport(webView) }
-                                JwUrls.schedulePageKind(currentUrl) == JwSchedulePage.Exam ->
-                                    scope.launch { runExamImport(webView) }
+                                JwUrls.schedulePageKind(currentUrl) == JwSchedulePage.Exam -> {
+                                    edu.gcp.schedule.JwImportActivity.start(context, JwImportMode.Exams)
+                                }
                                 else -> runImport(webView)
                             }
                         },
@@ -858,6 +900,7 @@ fun JwImportScreen(
                         Text(
                             when {
                                 busy -> "解析中…"
+                                mode == JwImportMode.Exams -> "导入考试信息"
                                 mode == JwImportMode.Scores -> "导入成绩"
                                 pageKind == JwSchedulePage.Exam -> "导入考试安排"
                                 pageKind == JwSchedulePage.Theory -> "导入理论课表"
@@ -877,7 +920,9 @@ fun JwImportScreen(
         ImportTargetDialogHost(
             courses = courses,
             term = draft.term,
-            note = draft.note,
+            note = listOfNotNull(draft.note, pendingOtherLessons?.takeIf { it.isNotEmpty() }?.let {
+                "另有 ${it.size} 门其他课程，将显示在第 11 节下方。"
+            }).joinToString("\n").takeIf { it.isNotBlank() },
             title = when {
                 courses.all { it.kind == CourseKind.Exam } ->
                     "解析到 ${courses.size} 场考试"
@@ -914,6 +959,7 @@ fun JwImportScreen(
                     // 考试条目不参与检测，仓库侧过滤，只有理论/实验导入才动基线
                     if (examDraft == null) {
                         repo.refreshBaselineFromJwImport(targetId, toImport, draft.term)
+                        pendingOtherLessons?.let { campusStore.saveOtherLessons(targetId, it) }
                     }
                     // 导入到非当前课表后切过去，返回主界面直接看到结果
                     repo.setCurrentTimetable(targetId)
@@ -926,6 +972,26 @@ fun JwImportScreen(
                 showMergeDialog = null
                 pendingExamImport = null
             },
+        )
+    }
+
+    pendingCampusExams?.let { draft ->
+        val exams = draft.exams
+        AlertDialog(
+            onDismissRequest = { pendingCampusExams = null },
+            title = { Text("确认导入考试信息") },
+            text = { Text("${edu.gcp.schedule.domain.ExamTerms.label(draft.term)}\n" +
+                if (exams.isEmpty()) "教务暂无考试安排。确认将清空该学期的旧考试；其他学期保持不变。"
+                else "解析到 ${exams.size} 场考试，仅替换该学期的旧记录，保留其他学期。") },
+            confirmButton = { TextButton(onClick = {
+                pendingCampusExams = null
+                scope.launch {
+                    campusStore.saveExams(draft.term, exams)
+                    edu.gcp.schedule.data.jw.ExamReminderScheduler.ensure(context)
+                    snackbar.showSnackbar("已导入 ${exams.size} 场考试")
+                }
+            }) { Text("确定") } },
+            dismissButton = { TextButton(onClick = { pendingCampusExams = null }) { Text("取消") } },
         )
     }
 

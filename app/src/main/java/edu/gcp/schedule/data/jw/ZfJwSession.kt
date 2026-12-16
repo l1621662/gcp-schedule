@@ -59,6 +59,7 @@ class ZfJwSession private constructor(
 
         /** 链路异常：登录页缺 csrftoken、落点不对、课表接口结构变更。 */
         class Protocol(message: String) : ZfException(message)
+        class SessionExpired : ZfException("教务登录已过期，请重新完成验证码验证")
     }
 
     /** 登录页现场：登录要用的参数 + 一张验证码图片。 */
@@ -161,6 +162,7 @@ class ZfJwSession private constructor(
     suspend fun fetchSchedule(): ZfSchedule = withContext(Dispatchers.IO) {
         // 课表页带 gnmkdm（菜单号）：不带时正方会把它当非法入口，页面里的学期下拉就读不到
         val indexHtml = runCatching { getText(SCHEDULE_LIST_GNNKDM) }.getOrDefault("")
+        if (isLoginResponse(indexHtml)) throw ZfException.SessionExpired()
         val selection = parseTermSelection(indexHtml)
         // 学期候选：页面选中的优先；读不到就按当前日期推（学年起始年 + 第一/第二学期），
         // 再退上一学期。2026-09-23 真机：参数空着时接口返回字面量 null（不是 901），
@@ -182,7 +184,10 @@ class ZfJwSession private constructor(
                             .build(),
                     )
                     val root = try {
+                        if (isLoginResponse(body)) throw ZfException.SessionExpired()
                         json.parseToJsonElement(body) as? JsonObject
+                    } catch (e: ZfException.SessionExpired) {
+                        throw e
                     } catch (e: Exception) {
                         null
                     }
@@ -202,6 +207,7 @@ class ZfJwSession private constructor(
                     }
                     return@withContext ZfSchedule(buildTerm(xnm, xqm), courses)
                 } catch (e: ZfException) {
+                    if (e is ZfException.SessionExpired) throw e
                     lastError = e
                 }
             }
@@ -401,6 +407,9 @@ class ZfJwSession private constructor(
     }
 
     companion object {
+        internal fun isLoginResponse(body: String): Boolean =
+            Regex("(?is)<input[^>]*type\\s*=\\s*['\"]?password").containsMatchIn(body) ||
+                body.trim() == "901" || body.trim() == "\"901\""
         private const val BASE = JwUrls.BASE_URL
         private const val LOGIN_URL = JwUrls.ENTRY
         private const val SCHEDULE_LIST = JwUrls.SCHEDULE_LIST

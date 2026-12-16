@@ -99,13 +99,13 @@ class JwDetectRunner(private val context: Context) {
         if (!settings.enabled || settings.disabled) {
             return Outcome.Skipped("调课自动检测未开启")
         }
-        val credentials = try {
+        try {
             Graph.jwCredentialStore(context).read()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             return Outcome.Failed("读取教务凭证失败（本机存储可能已损坏）：${e.message ?: e.javaClass.simpleName}")
-        } ?: return Outcome.Skipped("尚未保存教务账号密码，请到设置页重新开启")
+        }
         if (JwVpnDetector.isVpnActive(context)) {
             return Outcome.Skipped("正在通过 VPN/代理出网，教务不认代理出口，已跳过本次检测")
         }
@@ -114,25 +114,28 @@ class JwDetectRunner(private val context: Context) {
             val session = liveSession ?: ZfJwSession.create()
             val ownedSession = liveSession == null
             try {
-                if (ownedSession && !session.importSession(credentials.sessionCookie)) {
+                val storedCookie = Graph.jwCredentialStore(context).readSession()?.takeIf { it.isNotBlank() }
+                val webCookie = android.webkit.CookieManager.getInstance().getCookie(JwUrls.SCHEDULE_LIST)
+                if (ownedSession && !session.importSession(storedCookie ?: webCookie)) {
                     // 没有可用会话：不是错误，是「需要人去填一次验证码」
                     return Outcome.Skipped("需要先在设置页用验证码验证一次（后台检测靠会话复用）")
                 }
 
                 // 课表 JSON 抓取（正方把实验课也排在同一张表里，因此只有一份课表）
                 val schedule = try {
-                    session.fetchSchedule()
-                } catch (e: ZfJwSession.ZfException.Protocol) {
-                    if (ownedSession) {
-                        // 后台路径：复用 cookie 失败多半是会话过期 → 清掉它，提示手动验证一次
-                        Graph.jwCredentialStore(context).clearSession()
-                        return Outcome.Skipped("教务会话已过期，请到本页点「立即检测」重新验证一次")
+                    try {
+                        session.fetchSchedule()
+                    } catch (expired: ZfJwSession.ZfException.SessionExpired) {
+                        if (ownedSession && !webCookie.isNullOrBlank() && webCookie != storedCookie && session.importSession(webCookie)) {
+                            session.fetchSchedule()
+                        } else throw expired
                     }
-                    // 手动路径：刚刚用验证码登录成功，这里失败就是真实错误（接口名/参数/权限），
-                    // 原样报出来——曾经一律套「会话已过期」，把 901、参数被拒全给掩盖了
-                    return failProtocol(prefs, e.message ?: "课表抓取失败")
+                } catch (expired: ZfJwSession.ZfException.SessionExpired) {
+                    Graph.jwCredentialStore(context).clearSession()
+                    return Outcome.Skipped("教务会话已过期，请填写验证码并点击「重新验证」")
                 }
                 val jwTerm = schedule.term
+                Graph.jwCredentialStore(context).saveSession(session.exportSession())
                 val theory = schedule.courses
                 if (theory.isEmpty()) {
                     return failProtocol(prefs, "教务课表为空：学期参数可能没对上，或这学期确实没课")
@@ -171,10 +174,18 @@ class JwDetectRunner(private val context: Context) {
                     ),
                 )
                 prefs.recordDetectSuccess(System.currentTimeMillis())
+                edu.gcp.schedule.data.prefs.CampusInfoStore(context).post(
+                    edu.gcp.schedule.data.prefs.CampusMessage(
+                        id = "change-$ttId-${snapshot.encode().hashCode()}",
+                        title = "课表有变化", body = "检测到 ${groups.size} 门课程变化，点击查看并确认更新。",
+                        destination = "SCHEDULE_UPDATE",
+                        timetableId = ttId,
+                    ),
+                )
                 JwDetectNotifier.notifyDiff(context, groups.size)
                 Outcome.DiffFound
             } finally {
-                session.shutdown()
+                if (ownedSession) session.shutdown()
             }
         } catch (e: ZfJwSession.ZfException.Credential) {
             recordFailureSafely(prefs, e.message ?: "登录失败", credentialFailed = true)

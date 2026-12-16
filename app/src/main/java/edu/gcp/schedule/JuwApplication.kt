@@ -22,6 +22,17 @@ class JuwApplication : Application() {
         appScope.launch {
             // 仅保证节次与学期默认值；课表默认空，由教务导入
             repo.ensureDefaults()
+            edu.gcp.schedule.data.jw.ExamReminderScheduler.ensure(this@JuwApplication)
+            repo.pendingDetectReport.first()?.let { report ->
+                val timetableId = repo.currentTimetableId.first()
+                edu.gcp.schedule.data.prefs.CampusInfoStore(this@JuwApplication).post(
+                    edu.gcp.schedule.data.prefs.CampusMessage(
+                        id = "change-$timetableId-${report.snapshot.encode().hashCode()}",
+                        title = "课表有变化", body = "检测到 ${report.groups.size} 门课程变化，点击查看并确认更新。",
+                        destination = "SCHEDULE_UPDATE", createdAt = report.checkedAt, timetableId = timetableId,
+                    ),
+                )
+            }
             // 桌面小组件（DESIGN §3.6）：冷启动主动刷一次 + 排 15 分钟周期兜底。
             // refreshNow 内部无 widget 绑定时是廉价的空跑（getGlanceIds 为空），
             // 不会白做 RemoteViews 组装。

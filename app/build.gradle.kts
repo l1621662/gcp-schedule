@@ -26,8 +26,8 @@ android {
         applicationId = "edu.gcp.schedule"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 10000
+        versionName = "1.0.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -58,13 +58,22 @@ android {
                 logger.warn("keystore.properties 缺失，release 回退 debug 签名（仅限本地调试，勿对外分发）")
                 signingConfigs.getByName("debug")
             }
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
         }
+        create("compact") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-compact"
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += listOf("release")
+        }
     }
+    sourceSets.getByName("compact").res.srcDir("src/debug/res")
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -113,6 +122,8 @@ dependencies {
 
     // 胖乖 Token 加密存储（DESIGN 4.16 决策 2）：EncryptedSharedPreferences，密钥在 Android Keystore
     implementation("androidx.security:security-crypto:1.1.0")
+    // Tink 的编译期注解：供 R8 校验引用，不需要打进 APK。
+    compileOnly("com.google.errorprone:error_prone_annotations:2.27.0")
 
     implementation("androidx.datastore:datastore-preferences:1.1.1")
     implementation("androidx.room:room-runtime:2.7.1")

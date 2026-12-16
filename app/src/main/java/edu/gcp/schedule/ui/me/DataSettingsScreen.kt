@@ -32,6 +32,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -61,6 +63,9 @@ fun DataSettingsScreen(
     val oneShot by viewModel.oneShot.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     var showClearConfirm by remember { mutableStateOf(false) }
+    var showCacheConfirm by remember { mutableStateOf(false) }
+    var cleaningCache by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
 
     LaunchedEffect(oneShot) {
         when (val s = oneShot) {
@@ -157,6 +162,12 @@ fun DataSettingsScreen(
                 }
             }
 
+            SettingsSection(title = "储存管理", subtitle = "清理教务网页的图片和脚本缓存，保留课表、成绩、考试记录及登录信息。") {
+                OutlinedButton(onClick = { showCacheConfirm = true }, enabled = !cleaningCache, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (cleaningCache) "正在清理…" else "清理教务网页缓存")
+                }
+            }
+
             Card(modifier = Modifier.fillMaxWidth()) {
                 Text(
                     "导入会弹出目标课表选择：可覆盖或合并，也可新建课表承接（DESIGN §4.9）。",
@@ -194,6 +205,26 @@ fun DataSettingsScreen(
             repo = Graph.repository(context),
             onConfirm = { target, merge -> viewModel.confirmImport(target, merge) },
             onDismiss = { viewModel.cancelPendingImport() },
+        )
+    }
+
+    if (showCacheConfirm) {
+        AlertDialog(onDismissRequest = { showCacheConfirm = false },
+            title = { Text("清理教务网页缓存？") },
+            text = { Text("将移除网页图片、脚本等临时缓存，保留课表、成绩、考试和登录信息。下次打开教务页面时会重新下载网页资源。") },
+            confirmButton = { TextButton(onClick = {
+                showCacheConfirm = false
+                cleaningCache = true
+                scope.launch {
+                    val result = runCatching {
+                        val web = android.webkit.WebView(context)
+                        try { web.clearCache(true) } finally { web.destroy() }
+                    }
+                    cleaningCache = false
+                    snackbar.showSnackbar(if (result.isSuccess) "已请求清理网页缓存，系统占用统计可能稍后更新" else "清理失败，请稍后重试")
+                }
+            }) { Text("清理") } },
+            dismissButton = { TextButton(onClick = { showCacheConfirm = false }) { Text("取消") } },
         )
     }
 

@@ -40,6 +40,8 @@ class JwCredentialStore(context: Context) {
         return Credentials(user, pwd, prefs.getString(KEY_SESSION_COOKIE, null))
     }
 
+    fun readSession(): String? = prefs.getString(KEY_SESSION_COOKIE, null)
+
     fun save(username: String, password: String, sessionCookie: String? = null) {
         prefs.edit()
             .putString(KEY_USERNAME, username.trim())

@@ -1,5 +1,10 @@
 package edu.gcp.schedule.ui.today
 
+import me.rerere.hugeicons.stroke.Mail01
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.IconButton
+
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -195,6 +200,16 @@ fun TodayScreen(
                 // 状态栏高度；TopAppBar 默认 windowInsets 再消费一次 → 顶栏上方双倍空白。
                 // 顶部 inset 统一只由外层消费，这里归零。
                 windowInsets = WindowInsets(0, 0, 0, 0),
+                actions = {
+                    val inboxContext = LocalContext.current
+                    val store = remember { edu.gcp.schedule.data.prefs.CampusInfoStore(inboxContext) }
+                    val messages by store.messages.collectAsStateWithLifecycle(emptyList())
+                    IconButton(onClick = { edu.gcp.schedule.SubpageActivity.start(inboxContext, edu.gcp.schedule.SubpageScreen.INBOX) }) {
+                        BadgedBox(badge = { if (messages.any { !it.read }) Badge() }) {
+                            Icon(HugeIcons.Mail01, contentDescription = if (messages.any { !it.read }) "信箱，有未读消息" else "信箱")
+                        }
+                    }
+                },
                 title = {
                     Column {
                         Text(stringResource(R.string.tab_today))

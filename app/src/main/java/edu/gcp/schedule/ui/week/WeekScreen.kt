@@ -142,6 +142,9 @@ fun WeekScreen(
 ) {
     val context = LocalContext.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val campusStore = remember { edu.gcp.schedule.data.prefs.CampusInfoStore(context) }
+    val otherFlow = remember(state.currentTimetableId) { campusStore.otherLessons(state.currentTimetableId) }
+    val otherLessons by otherFlow.collectAsStateWithLifecycle(emptyList())
     var editing by remember { mutableStateOf<Course?>(null) }
     var editorOpen by remember { mutableStateOf(false) }
     var detailCourse by remember { mutableStateOf<Course?>(null) }
@@ -422,7 +425,7 @@ fun WeekScreen(
                 // 下限同时是显示设置弹层里滑块的动态起点（见 headerMinDp），两端一致
                 dayHeaderHeight = maxOf(state.dayHeaderHeightDp.dp, headerMinDp.dp),
             )
-            val fitsOneScreen = layout.gridHeight + layout.dayHeaderHeight <= maxHeight
+            val fitsOneScreen = otherLessons.isEmpty() && layout.gridHeight + layout.dayHeaderHeight <= maxHeight
 
             val body: @Composable () -> Unit = {
                 val ps = pagerState
@@ -504,6 +507,21 @@ fun WeekScreen(
                 ) {
                     Box(Modifier.height(layout.dayHeaderHeight + layout.gridHeight)) {
                         GridTypography(gridScale) { body() }
+                    }
+                    if (otherLessons.isNotEmpty()) {
+                        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("其他课程", style = MaterialTheme.typography.titleMedium)
+                            otherLessons.forEach { lesson ->
+                                androidx.compose.material3.Card(Modifier.fillMaxWidth()) {
+                                    Column(Modifier.padding(12.dp)) {
+                                        Text(lesson.name, style = MaterialTheme.typography.titleSmall)
+                                        if (lesson.weeks.isNotBlank()) Text(lesson.weeks)
+                                        if (lesson.room.isNotBlank()) Text("地点：${lesson.room}")
+                                        if (lesson.teacher.isNotBlank()) Text("教师：${lesson.teacher}")
+                                    }
+                                }
+                            }
+                        }
                     }
                     if (state.totalCourseCount == 0) {
                         EmptyScheduleHint(

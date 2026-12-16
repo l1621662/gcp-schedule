@@ -108,7 +108,7 @@ fun TweakDetectScreen(
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
 
-    var username by remember { mutableStateOf("") }
+    var username by remember { mutableStateOf(viewModel.savedUsername) }
     var password by remember { mutableStateOf("") }
     var captchaCode by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
@@ -489,6 +489,7 @@ class TweakDetectViewModel(private val appContext: Context) : ViewModel() {
     private var pendingSession: ZfJwSession? = null
 
     val hasSavedAccount: Boolean get() = credentialStore.read() != null
+    val savedUsername: String get() = credentialStore.read()?.username.orEmpty()
 
     init {
         // 进页面就备一张：用户随时可能直接开验证码登录
@@ -547,8 +548,8 @@ class TweakDetectViewModel(private val appContext: Context) : ViewModel() {
         onResult: (NoticeFeedback) -> Unit,
     ) {
         viewModelScope.launch {
-            val user = username.trim()
             val saved = credentialStore.read()
+            val user = username.trim().ifBlank { saved?.username.orEmpty() }
             val pwd = password.ifBlank { saved?.password.orEmpty() }
             if (user.isEmpty() || pwd.isEmpty()) {
                 onResult(NoticeFeedback("请填入学号和密码", NoticeTone.Warning))
@@ -635,6 +636,7 @@ class TweakDetectViewModel(private val appContext: Context) : ViewModel() {
             JwDetectRunner.Outcome.Failed("首次检测异常：${e.message.orEmpty()}")
         } finally {
             // 首检用完即释放连接池；下次检测走存下来的 cookie
+            credentialStore.saveSession(session.exportSession())
             session.shutdown()
             pendingSession = null
             refreshCaptcha()
